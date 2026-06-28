@@ -49,7 +49,18 @@ const app = express();
 app.use(cors({
   origin: (origin, callback) => {
     // Allow any request in development or if origin matches vercel/custom frontend URL
-    if (!origin || !isProduction || origin.endsWith('.vercel.app') || origin === process.env.FRONTEND_URL) {
+    const allowed = [
+      'https://resume-craft-six-gamma.vercel.app',
+      process.env.FRONTEND_URL
+    ].filter(Boolean);
+
+    if (
+      !origin ||
+      !isProduction ||
+      origin.endsWith('.vercel.app') ||
+      origin.includes('vercel.app') ||
+      allowed.includes(origin)
+    ) {
       callback(null, true);
     } else {
       callback(null, true); // Fallback to allow connections to ensure zero CORS blocks
