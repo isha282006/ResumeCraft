@@ -1,45 +1,63 @@
 const mongoose = require('mongoose');
 
 const connectDB = async () => {
-  try {
-    const uri = process.env.MONGODB_URI;
+  const uri = process.env.MONGODB_URI;
+  const isProduction = process.env.NODE_ENV === 'production';
+
+  if (isProduction) {
+    if (!uri) {
+      console.error('Database connection process failed: MONGODB_URI environment variable is missing.');
+      process.exit(1);
+    }
     
-    // If MONGODB_URI is provided and is a non-localhost/custom Atlas link, try connecting directly
-    if (uri && !uri.includes('localhost') && !uri.includes('127.0.0.1')) {
-      await mongoose.connect(uri);
-      console.log('MongoDB connected successfully to remote database.');
-      return;
+    console.log('Connecting to production database...');
+    try {
+      await mongoose.connect(uri, {
+        serverSelectionTimeoutMS: 10000 // 10 seconds timeout for remote Atlas clusters
+      });
+    } catch (error) {
+      console.error('Database connection process failed: Could not connect to the remote cluster.');
+      console.error(error.stack || error.message || error);
+      process.exit(1);
+    }
+    return;
+  }
+
+  // Development/Local environment logic
+  try {
+    if (uri) {
+      try {
+        console.log(`Connecting to database at ${uri}...`);
+        await mongoose.connect(uri, {
+          serverSelectionTimeoutMS: 2500 // Quick timeout for local check
+        });
+        console.log('MongoDB connected successfully.');
+        return;
+      } catch (devConnError) {
+        console.log('Provided MongoDB URI refused connection. Falling back to In-Memory Database...');
+      }
     }
 
-    // Try connecting to local MongoDB first
-    try {
-      console.log('Attempting connection to local MongoDB...');
-      await mongoose.connect(uri || 'mongodb://127.0.0.1:27017/resumeiq', {
-        serverSelectionTimeoutMS: 2500
-      });
-      console.log('MongoDB connected locally on port 27017.');
-    } catch (localErr) {
-      console.log('Local MongoDB not running. Initializing In-Memory MongoDB Server...');
-      const { MongoMemoryServer } = require('mongodb-memory-server');
-      const mongoServer = await MongoMemoryServer.create();
-      const mongoUri = mongoServer.getUri();
-      await mongoose.connect(mongoUri);
-      console.log('In-Memory MongoDB Server is running and connected at:', mongoUri);
-      
-      // Handle cleanup on exit
-      process.on('SIGINT', async () => {
-        await mongoose.disconnect();
-        await mongoServer.stop();
-        process.exit(0);
-      });
-      process.on('SIGTERM', async () => {
-        await mongoose.disconnect();
-        await mongoServer.stop();
-        process.exit(0);
-      });
-    }
+    // In-memory MongoDB fallback for local development
+    console.log('Initializing In-Memory MongoDB Server...');
+    const { MongoMemoryServer } = require('mongodb-memory-server');
+    const mongoServer = await MongoMemoryServer.create();
+    const mongoUri = mongoServer.getUri();
+    
+    await mongoose.connect(mongoUri);
+    console.log('In-Memory MongoDB Server connected.');
+
+    // Cleanup handler
+    const cleanup = async () => {
+      await mongoose.disconnect();
+      await mongoServer.stop();
+      process.exit(0);
+    };
+    process.on('SIGINT', cleanup);
+    process.on('SIGTERM', cleanup);
   } catch (error) {
-    console.error('Database connection process failed:', error.message);
+    console.error('Database connection process failed during development initialization:');
+    console.error(error.stack || error.message || error);
     process.exit(1);
   }
 };

@@ -1,4 +1,6 @@
+// 1. Load environment variables before any other imports or operations
 require('dotenv').config();
+
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('./config/db');
@@ -16,16 +18,40 @@ const Template = require('./models/Template');
 const { seedJobRoles } = require('./controllers/jobRoleController');
 const { seedTemplates } = require('./controllers/templateController');
 
+// 2. Validate all required environment variables
+const isProduction = process.env.NODE_ENV === 'production';
+const PORT = process.env.PORT || 5000;
+const MONGODB_URI = process.env.MONGODB_URI;
+const JWT_SECRET = process.env.JWT_SECRET;
+const NODE_ENV = process.env.NODE_ENV || 'development';
+
+console.log('--- STARTUP ENVIRONMENT VALIDATION ---');
+console.log(`Environment (NODE_ENV): ${NODE_ENV}`);
+console.log(`Target Port (PORT): ${PORT}`);
+console.log(`JWT Secret Defined: ${JWT_SECRET ? 'YES' : 'NO'}`);
+console.log(`MongoDB URI Defined: ${MONGODB_URI ? 'YES' : 'NO'}`);
+
+if (isProduction) {
+  const missingEnv = [];
+  if (!MONGODB_URI) missingEnv.push('MONGODB_URI');
+  if (!JWT_SECRET) missingEnv.push('JWT_SECRET');
+
+  if (missingEnv.length > 0) {
+    console.error(`FATAL STARTUP ERROR: Missing required production environment variables: ${missingEnv.join(', ')}`);
+    process.exit(1);
+  }
+}
+
 // Initialize app
 const app = express();
 
 // Middleware
 app.use(cors({
-  origin: '*', // Allow all origins for testing/development
+  origin: '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
-app.use(express.json({ limit: '10mb' })); // support larger base64 profiles/photos
+app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 // Root Route
@@ -42,25 +68,25 @@ app.use('/api/templates', templateRoutes);
 
 // Global Error Handler
 app.use((err, req, res, next) => {
-  console.error('Unhandled Server Error:', err.stack);
+  console.error('Unhandled Server Error:', err.stack || err.message || err);
   res.status(500).json({
     success: false,
-    message: err.message || 'Internal Server Error'
+    message: isProduction ? 'Internal Server Error' : err.message
   });
 });
 
-// Connect to Database & Start Server
-const PORT = process.env.PORT || 5000;
-
+// Refactored Startup sequence:
+// 1. Connect to Database first
+// 2. Start Express server listener only after successful database connection
 const startServer = async () => {
   try {
-    // 1. Connect to Database (falls back to mongodb-memory-server automatically)
-    await connectDB();
-
-    // 2. Perform Auto-Seeding for Job Roles & Templates
-    console.log('Seeding initial data if collections are empty...');
+    console.log('Starting application startup sequence...');
     
-    // Mock request/response objects to run seeders
+    // Connect to database (fails and exits process if connection fails)
+    await connectDB();
+    
+    // Seed initial data if collections are empty
+    console.log('Seeding initial data if collections are empty...');
     const mockRes = {
       status: () => mockRes,
       json: (data) => console.log('Seeder response:', data.message || data)
@@ -69,12 +95,18 @@ const startServer = async () => {
     await seedJobRoles({}, mockRes);
     await seedTemplates({}, mockRes);
 
-    // 3. Start Listener
+    // Start Express listener
     app.listen(PORT, () => {
-      console.log(`Server running in ${process.env.NODE_ENV || 'development'} mode on port ${PORT}`);
+      console.log('--- STARTUP LOGGING ---');
+      console.log('Server started');
+      console.log('MongoDB connected');
+      console.log(`Environment: ${NODE_ENV}`);
+      console.log(`Port: ${PORT}`);
+      console.log('-----------------------');
     });
   } catch (error) {
-    console.error('Server failed to start:', error.message);
+    console.error('Fatal startup error during server initialization:');
+    console.error(error.stack || error.message || error);
     process.exit(1);
   }
 };
